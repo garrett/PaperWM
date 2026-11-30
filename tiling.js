@@ -417,7 +417,7 @@ export class Space extends Array {
 
             // check if after hiding the mouse is on another monitor
             const monitor = Utils.monitorAtCurrentPoint();
-            const space = spaces.monitors.get(monitor);
+            const space = spaces.monitors.get(monitor) ?? this;
 
             // if space is different, activate that one
             if (this !== space) {
@@ -1212,6 +1212,9 @@ export class Space extends Array {
 
             let newMonitor = Main.layoutManager.monitors[i];
             space = spaces.monitors.get(newMonitor);
+            if (!space) {
+                return;
+            }
             if (dir === Meta.DisplayDirection.LEFT) {
                 index = space.length - 1;
             } else {
@@ -1245,6 +1248,9 @@ export class Space extends Array {
 
             let newMonitor = Main.layoutManager.monitors[i];
             space = spaces.monitors.get(newMonitor);
+            if (!space) {
+                return;
+            }
             if (space.length <= index)
                 index = space.length - 1;
             if (dir === Meta.DisplayDirection.UP) {
@@ -2669,7 +2675,8 @@ export const Spaces = class Spaces extends Map {
             } else {
                 metaWindow.move_to_monitor(newMonitor.index);
             }
-        } else {
+        } else if (space) {
+            // onlyOnPrimary: a secondary monitor has no space to activate
             space.activate(false, false);
         }
     }
