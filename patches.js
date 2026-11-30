@@ -328,6 +328,40 @@ export function setupOverrides() {
     });
 
     /**
+     * Drop onto a thumbnail (acceptDropInternal). Test the window's space, not
+     * the thumbnail's monitor: each monitor has its own ThumbnailsBox
+     * (gnome-shell 51.0 js/ui/workspacesView.js SecondaryMonitorDisplay).
+     */
+    registerOverridePrototype(WorkspaceThumbnail.WorkspaceThumbnail, 'acceptDropInternal', function(source, actor, time) {
+        const saved = getSavedPrototype(WorkspaceThumbnail.WorkspaceThumbnail, 'acceptDropInternal');
+        const metaWindow = source.metaWindow;
+        const space = Tiling.spaces.spaceOf(this.metaWorkspace);
+        if (!metaWindow || !space?.monitor || space.indexOf(metaWindow) !== -1) {
+            return saved.call(this, source, actor, time);
+        }
+
+        // A thumbnail that slides out names a workspace being removed
+        if (this.state > WorkspaceThumbnail.ThumbnailState.NORMAL)
+            return false;
+
+        Tiling.spaces.moveWindowToSpace(metaWindow, space);
+        space.activateWithFocus(metaWindow, false, false);
+        return true;
+    });
+
+    registerOverridePrototype(Workspace.Workspace, 'acceptDrop', function(source, actor, x, y, time) {
+        const saved = getSavedPrototype(Workspace.Workspace, 'acceptDrop');
+        const metaWindow = source?.metaWindow;
+        const space = Tiling.spaces.spaceOf(this.metaWorkspace);
+        if (!metaWindow || !space?.monitor || space.indexOf(metaWindow) !== -1) {
+            return saved.call(this, source, actor, x, y, time);
+        }
+        Tiling.spaces.moveWindowToSpace(metaWindow, space);
+        space.activateWithFocus(metaWindow, false, false);
+        return true;
+    });
+
+    /**
      * Resolve issue where window that is set to minimise-on-close should be removed
      * from tiling (stick) before closing.  See https://github.com/paperwm/PaperWM/issues/608.
      */

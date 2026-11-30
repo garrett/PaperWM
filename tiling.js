@@ -711,8 +711,10 @@ export class Space extends Array {
         let y0 = workArea.y;
         let fixPointAttempCount = 0;
 
-        // A row may be wider than its monitor, and PaperWM scrolls it. Do not shrink the
-        // columns to fit: that undoes a width the user set.
+        // A row may be wider than its monitor. PaperWM scrolls it (ensureViewport -> move_to), and
+        // the Space's clip actor hides the columns outside the viewport. A cap that fits every
+        // column into the monitor instead stops the scroll and re-shrinks a width the user set:
+        // four 640 px windows on a 1280 px secondary monitor laid out as 310, 303, 293, 274 px.
 
         for (let i = 0; i < this.length; i++) {
             let column = this[i];
@@ -2656,10 +2658,30 @@ export const Spaces = class Spaces extends Map {
         return nSpaces <= nMonitors;
     }
 
+    /**
+     * Move @metaWindow into @space. Both the monitor-switch keybinding
+     * (switchMonitor below) and an overview drop need this. gnome-shell's
+     * moveWindowToMonitorAndWorkspace (js/ui/main.js:869-886) sets the monitor
+     * first and defers the workspace change to a window-entered-monitor
+     * handler, which does not run for a PaperWM window, so both calls happen here.
+     */
+    moveWindowToSpace(metaWindow, space, monitorIndex = space.monitor.index) {
+        const current = this.spaceOfWindow(metaWindow);
+        if (current && current.indexOf(metaWindow) !== -1) {
+            current.removeWindow(metaWindow);
+            metaWindow.foreach_transient(t => current.removeWindow(t));
+        }
+        metaWindow.change_workspace(space.workspace);
+        metaWindow.move_to_monitor(monitorIndex);
+        metaWindow.foreach_transient(t => {
+            t.move_to_monitor(monitorIndex);
+            space.addFloating(t);
+        });
+    }
+
     switchMonitor(direction, move, warp = true) {
         let focus = display.focus_window;
         let monitor = focusMonitor();
-        let currentSpace = this.monitors.get(monitor);
         let i = display.get_monitor_neighbor_index(monitor.index, direction);
         if (i === -1)
             return;
@@ -2671,23 +2693,8 @@ export const Spaces = class Spaces extends Map {
 
         if (move && focus) {
             let metaWindow = focus.get_transient_for() || focus;
-
-            if (currentSpace && currentSpace.indexOf(metaWindow) !== -1) {
-                currentSpace.removeWindow(metaWindow);
-                metaWindow.foreach_transient(t => {
-                    currentSpace.removeWindow(t);
-                });
-            } else {
-                metaWindow.move_to_monitor(newMonitor.index);
-            }
-            metaWindow.foreach_transient(t => {
-                t.move_to_monitor(newMonitor.index);
-            });
             if (space) {
-                metaWindow.change_workspace(space.workspace);
-                metaWindow.foreach_transient(t => {
-                    space.addFloating(t);
-                });
+                this.moveWindowToSpace(metaWindow, space, newMonitor.index);
                 space.activateWithFocus(focus, false, false);
             } else {
                 metaWindow.move_to_monitor(newMonitor.index);
