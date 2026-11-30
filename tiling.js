@@ -2416,6 +2416,10 @@ export const Spaces = class Spaces extends Map {
             this.clickOverlays.push(overlay);
         }
 
+        // The workspaces-only-on-primary path runs finish before this loop, so
+        // declaring it below threw a ReferenceError there.
+        let monitorGoneSpaces = [];
+
         let finish = () => {
             /**
              * Gnome may select a workspace that just had it monitor removed (gone).
@@ -2517,7 +2521,6 @@ export const Spaces = class Spaces extends Map {
          * These spaces should be be restored.  We'll track
          * which spaces have their monitor gone.
          */
-        let monitorGoneSpaces = [];
         this.forEach(space => {
             if (!monitors.includes(space.monitor)) {
                 monitorGoneSpaces.push(space);
