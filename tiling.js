@@ -711,6 +711,9 @@ export class Space extends Array {
         let y0 = workArea.y;
         let fixPointAttempCount = 0;
 
+        // A row may be wider than its monitor, and PaperWM scrolls it. Do not shrink the
+        // columns to fit: that undoes a width the user set.
+
         for (let i = 0; i < this.length; i++) {
             let column = this[i];
             // Actorless windows are trouble. Layout could conceivable run while a window is dying or being born.
@@ -775,6 +778,17 @@ export class Space extends Array {
         // transforms break on width 1
         let width = Math.max(1, x - gap);
         this.cloneContainer.width = width;
+
+        // A stale targetX can push a column past the monitor edge: clamp a row
+        // that fits to its own work area.
+        if (width <= workArea.width) {
+            const target = Math.min(Math.max(this.targetX, min), min + workArea.width - width);
+            if (target !== this.targetX) {
+                this.targetX = target;
+                if (!auto || !animate)
+                    this.cloneContainer.x = target;
+            }
+        }
 
         if (auto && animate) {
             if (width < workArea.width) {
