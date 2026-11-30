@@ -413,13 +413,13 @@ export function setupOverrides() {
         return space ? space.workspace.index() : -1;
     }
 
-    // Every pin PaperWM installs, so disable() can take them all back.
-    const spacePins = [];
+    // A secondary monitor's strip is gone once the overview closes, so only
+    // the primary pin needs clearing (gnome-shell 51.0 js/ui/workspacesView.js
+    // destroys _workspacesViews).
+    let primaryBoxPin;
     clearSpacePins = () => {
-        // unpinSpaceAdjustment removes from the list, so iterate a copy
-        for (const pin of [...spacePins])
-            unpinSpaceAdjustment(pin.owner, pin.onValue);
-        spacePins.length = 0;
+        if (primaryBoxPin)
+            unpinSpaceAdjustment(primaryBoxPin);
     };
 
     // Pin or unpin one owner.  Return true when the pinned value changed.
@@ -428,7 +428,7 @@ export function setupOverrides() {
             return false;
 
         if (index < 0)
-            return unpinSpaceAdjustment(owner, onValueChanged);
+            return unpinSpaceAdjustment(owner);
 
         const upper = Math.max(0, global.workspace_manager.n_workspaces - 1);
         if (owner._pwScrollAdjustment) {
@@ -458,15 +458,10 @@ export function setupOverrides() {
             owner._pwSharedAdjustment = null;
             adjustment.run_dispose();
         });
-        spacePins.push({owner, onValue: onValueChanged});
         return true;
     }
 
-    function unpinSpaceAdjustment(owner, onValueChanged) {
-        const i = spacePins.findIndex(p => p.owner === owner);
-        if (i >= 0)
-            spacePins.splice(i, 1);
-
+    function unpinSpaceAdjustment(owner) {
         if (!owner?._pwScrollAdjustment)
             return false;
         if (owner._pwDestroyId) {
@@ -481,7 +476,13 @@ export function setupOverrides() {
         if (!shared)
             return false;
         owner._scrollAdjustment = shared;
-        shared.connectObject('notify::value', onValueChanged, owner);
+        // Restore the handler the pin removed, not our pinned callback: upstream's
+        // activates the workspace the shared value lands on
+        // (gnome-shell 51.0 js/ui/workspacesView.js:110-111, :509-536, and
+        // js/ui/workspaceThumbnail.js:675-676 for a strip).
+        const restored = owner._onScrollAdjustmentChanged ?? owner._updateIndicator;
+        if (restored)
+            shared.connectObject('notify::value', restored.bind(owner), owner);
         return true;
     }
 
@@ -501,11 +502,41 @@ export function setupOverrides() {
             view._updateVisibility();
     }
 
+    function pinBoxToMonitorSpace(box) {
+        // ExtraWorkspaceView has no scroll adjustment to pin
+        if (!box?._scrollAdjustment || !Tiling.spaces)
+            return;
+        const index = monitorWorkspaceIndex(box._monitorIndex);
+        const onValue = () => box._updateIndicator();
+        if (box === Main.overview?._overview?.controls?._thumbnailsBox)
+        // Only the primary strip outlives the overview, see clearSpacePins
+            primaryBoxPin = box;
+        if (pinSpaceAdjustment(box, index, onValue))
+            box._updateIndicator();
+    }
+
+    // the primary box lives on OverviewControls, the others on their SecondaryMonitorDisplay
+    function monitorThumbnailBox(monitorIndex) {
+        const controls = Main.overview?._overview?.controls;
+        if (monitorIndex === Main.layoutManager.primaryIndex)
+            return controls?._thumbnailsBox ?? null;
+        // _workspacesViews holds one view per monitor, indexed by monitor index
+        // (gnome-shell 51.0 js/ui/workspacesView.js _updateWorkspacesViews).
+        return controls?._workspacesDisplay?._workspacesViews[monitorIndex]?._thumbnails ?? null;
+    }
+
     function syncMonitorSpacePins() {
-        const views =
-            Main.overview?._overview?._controls?._workspacesDisplay?._workspacesViews ?? [];
-        for (const view of views)
-            pinViewToMonitorSpace(view._workspacesView ?? view);
+        const controls = Main.overview?._overview?.controls;
+        const views = controls?._workspacesDisplay?._workspacesViews ?? [];
+        for (const view of views) {
+            if (!view._workspacesView) {
+                pinViewToMonitorSpace(view);
+                continue;
+            }
+            pinViewToMonitorSpace(view._workspacesView);
+            pinBoxToMonitorSpace(view._thumbnails);
+        }
+        pinBoxToMonitorSpace(controls?._thumbnailsBox);
     }
 
     registerOverridePrototype(WorkspacesView.WorkspacesDisplay, '_updateWorkspacesViews',
@@ -513,7 +544,6 @@ export function setupOverrides() {
             const saved = getSavedPrototype(
                 WorkspacesView.WorkspacesDisplay, '_updateWorkspacesViews');
             saved.call(this);
-            // The primary view needs the pin too: gnome-shell scrolls it to the active space.
             syncMonitorSpacePins();
         });
 
@@ -528,6 +558,7 @@ export function setupOverrides() {
             const saved = getSavedPrototype(
                 WorkspacesView.WorkspacesView, '_updateWorkspacesState');
             pinViewToMonitorSpace(this);
+            pinBoxToMonitorSpace(monitorThumbnailBox(this._monitorIndex));
             saved.call(this);
         });
 
@@ -535,24 +566,17 @@ export function setupOverrides() {
         function () {
             const saved = getSavedPrototype(
                 WorkspacesView.WorkspacesView, '_updateVisibility');
-            if (!this._pwScrollAdjustment)
-                return saved.call(this);
-
             // Without this the pinned view centers on another monitor's workspace:
             // gnome-shell centers on the globally active one
-            // (gnome-shell 51.0 js/ui/workspacesView.js _updateVisibility).
+            // (gnome-shell 51.0 js/ui/workspacesView.js _updateVisibility). Only
+            // the index source differs, so let upstream do the rest and re-clamp.
+            saved.call(this);
+            if (!this._pwScrollAdjustment || this._animating || this._gestureActive ||
+                this._fitModeAdjustment.value !== WorkspacesView.FitMode.SINGLE)
+                return;
             const own = Math.round(this._scrollAdjustment.value);
-            const singleFitMode =
-                this._fitModeAdjustment.value === WorkspacesView.FitMode.SINGLE;
-
-            for (let w = 0; w < this._workspaces.length; w++) {
-                const workspace = this._workspaces[w];
-
-                if (this._animating || this._gestureActive || !singleFitMode)
-                    workspace.show();
-                else
-                    workspace.visible = Math.abs(w - own) <= 1;
-            }
+            for (const [w, workspace] of this._workspaces.entries())
+                workspace.visible = Math.abs(w - own) <= 1;
         });
 
     registerOverridePrototype(WorkspacesView.WorkspacesView, 'getActiveWorkspace',
@@ -578,6 +602,24 @@ export function setupOverrides() {
             this._updateWorkspacesState();
             this._updateVisibility();
             this._raiseActiveWorkspace();
+        });
+
+    /**
+     * A pinned strip sits on its own index. The upstream indicator (gnome-shell
+     * 51.0 js/ui/workspaceThumbnail.js _updateIndicator) compares the adjustment
+     * with the globally active workspace, and _updateStates returns while
+     * _animatingIndicator is true.
+     */
+    registerOverridePrototype(WorkspaceThumbnail.ThumbnailsBox, '_updateIndicator',
+        function () {
+            const saved = getSavedPrototype(
+                WorkspaceThumbnail.ThumbnailsBox, '_updateIndicator');
+            if (!this._pwScrollAdjustment)
+                return saved.call(this);
+
+            this._animatingIndicator = false;
+            this._queueUpdateStates();
+            this.queue_relayout();
         });
 
     /**
