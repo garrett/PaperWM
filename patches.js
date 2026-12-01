@@ -424,7 +424,6 @@ export function setupOverrides() {
             unpinSpaceAdjustment(primaryBoxPin);
     };
 
-    // Pin or unpin one owner.  Return true when the pinned value changed.
     function pinSpaceAdjustment(owner, index, onValueChanged) {
         if (!owner?._scrollAdjustment || !onValueChanged)
             return false;
@@ -515,7 +514,6 @@ export function setupOverrides() {
             box._updateIndicator();
     }
 
-    // the primary box lives on OverviewControls, the others on their SecondaryMonitorDisplay
     function monitorThumbnailBox(monitorIndex) {
         const controls = Main.overview?._overview?.controls;
         if (monitorIndex === Main.layoutManager.primaryIndex)

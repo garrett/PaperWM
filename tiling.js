@@ -87,6 +87,11 @@ export const SlurpInsertPosition = { BOTTOM: 0, TOP: 1, ABOVE: 2, BELOW: 3 };
  */
 
 let signals, backgroundGroup, grabSignals;
+
+// Set by the shell 'shutdown' handler (gnome-shell 51.0 js/ui/layout.js),
+// which destroys uiGroup. The shell never disables extensions, so queued
+// layout work then reads disposed actors.
+let shellShutdown = false;
 let gsettings, backgroundSettings, interfaceSettings;
 let displayConfig;
 let saveState;
@@ -110,6 +115,11 @@ export function enable(extension) {
 
     signals = new Utils.Signals();
     grabSignals = new Utils.Signals();
+
+    shellShutdown = false;
+    signals.connect(global, 'shutdown', () => {
+        shellShutdown = true;
+    });
 
     workspaceChangeTimeouts = []; // init array to hold timeouts
 
@@ -652,6 +662,8 @@ export class Space extends Array {
             return;
         if (this._inLayout)
             return;
+        if (shellShutdown)
+            return;
 
         // option properties
         const ensure = options?.ensure ?? true;
@@ -710,11 +722,6 @@ export class Space extends Array {
         let availableHeight = workArea.height;
         let y0 = workArea.y;
         let fixPointAttempCount = 0;
-
-        // A row may be wider than its monitor. PaperWM scrolls it (ensureViewport -> move_to), and
-        // the Space's clip actor hides the columns outside the viewport. A cap that fits every
-        // column into the monitor instead stops the scroll and re-shrinks a width the user set:
-        // four 640 px windows on a 1280 px secondary monitor laid out as 310, 303, 293, 274 px.
 
         // A row may be wider than its monitor, and PaperWM scrolls it. Do not
         // shrink the columns to fit: that undoes a width the user set.
@@ -831,7 +838,6 @@ export class Space extends Array {
             this.moveDone();
         }
 
-        // if only one column on space, then center it (never during a border drag)
         if (grabCol < 0 && centerIfOne && this.length === 1) {
             const mw = this.getWindows()[0];
             centerWindow(mw);
@@ -1407,8 +1413,11 @@ export class Space extends Array {
     }
 
     moveDone(focusedWindowCallback = _focusedWindow => { }) {
-        // A resize grab owns one frame: mutter moves the grabbed window's frame, and the frames of
-        // the columns the drag slides still have to follow their clones.
+        // A queued Easer or later_add callback can call moveDone after the shell
+        // 'shutdown' handler disposed these actors.
+        if (shellShutdown)
+            return;
+
         const resizeGrab = inGrab instanceof Grab.ResizeGrab ? inGrab.window : null;
         if (this.cloneContainer.x !== this.targetX ||
             this.actor.y !== 0 ||
@@ -2726,7 +2735,6 @@ export const Spaces = class Spaces extends Map {
                 metaWindow.move_to_monitor(newMonitor.index);
             }
         } else if (space) {
-            // onlyOnPrimary: a secondary monitor has no space to activate
             space.activate(false, false);
         }
     }
@@ -3954,8 +3962,6 @@ export function resizeHandler(metaWindow) {
         space.queueLayout(true, { callback, centerIfOne: false });
     }
 
-    // A single-column row is normally centered. During a resize drag the user places the row by
-    // hand, and centering undoes what Space.layout just kept.
     if (space.length === 1 && !(inGrab instanceof Grab.ResizeGrab && inGrab.window === metaWindow))
         centerWindow(metaWindow);
 }
@@ -4687,9 +4693,6 @@ export function grabBegin(metaWindow, type) {
         return;
     }
 
-    // mutter 51 has no COMPOSITOR or FRAME_BUTTON grab op: Meta-51.gir:4294-4450 lists 22 values
-    // and Meta.GrabOp.COMPOSITOR is undefined (measured), so no pushModal or SCD-button grab can
-    // reach this switch.
     switch (type) {
     case Meta.GrabOp.KEYBOARD_MOVING: {
         const grab = new Grab.MoveGrab(metaWindow, type);
