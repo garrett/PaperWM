@@ -3946,6 +3946,8 @@ export function resizeHandler(metaWindow) {
         space.queueLayout(true, { callback, centerIfOne: false });
     }
 
+    // A single-column row is normally centered. During a resize drag the user places the row by
+    // hand, and centering undoes what Space.layout just kept.
     if (space.length === 1 && !(inGrab instanceof Grab.ResizeGrab && inGrab.window === metaWindow))
         centerWindow(metaWindow);
 }
@@ -4677,6 +4679,9 @@ export function grabBegin(metaWindow, type) {
         return;
     }
 
+    // mutter 51 has no COMPOSITOR or FRAME_BUTTON grab op: Meta-51.gir:4294-4450 lists 22 values
+    // and Meta.GrabOp.COMPOSITOR is undefined (measured), so no pushModal or SCD-button grab can
+    // reach this switch.
     switch (type) {
     case Meta.GrabOp.KEYBOARD_MOVING:
         inGrab = new Grab.MoveGrab(metaWindow, type);
