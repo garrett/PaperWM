@@ -4691,8 +4691,9 @@ export function grabBegin(metaWindow, type) {
     // and Meta.GrabOp.COMPOSITOR is undefined (measured), so no pushModal or SCD-button grab can
     // reach this switch.
     switch (type) {
-    case Meta.GrabOp.KEYBOARD_MOVING:
-        inGrab = new Grab.MoveGrab(metaWindow, type);
+    case Meta.GrabOp.KEYBOARD_MOVING: {
+        const grab = new Grab.MoveGrab(metaWindow, type);
+        inGrab = grab;
         if (!isTiled(metaWindow)) {
             return;
         }
@@ -4701,10 +4702,14 @@ export function grabBegin(metaWindow, type) {
         // signals have run. Simply delay the dnd so it will get the correct
         // pointer coordinates.
         Utils.later_add(Meta.LaterType.IDLE, () => {
-            inGrab.begin();
-            inGrab.beginDnD();
+            // The grab can end before this runs, or another grab can start.
+            if (inGrab !== grab)
+                return;
+            grab.begin();
+            grab.beginDnD();
         });
         break;
+    }
     case Meta.GrabOp.MOVING:
     case Meta.GrabOp.MOVING_UNCONSTRAINED: // introduced in Gnome 44
         if (!isTiled(metaWindow)) {
