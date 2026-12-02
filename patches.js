@@ -156,6 +156,8 @@ export function setupOverrides() {
         function (_from, _to, _direction, onComplete) {
             // ensure swipeTrackers are disabled after this
             const reset = () => {
+                // Remove the timer this one replaces, or disable() cannot remove the first.
+                Utils.timeout_remove(pillSwipeTimer);
                 // gnome windows switch animation time = 250, do that plus a little more
                 pillSwipeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
                     swipeTrackers.forEach(t => {
