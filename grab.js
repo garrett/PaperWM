@@ -652,8 +652,14 @@ export class MoveGrab {
 
 /**
  * Resize grab class currently used to identify window grab type.
+ * .window is MoveGrab's field, so the inGrab.window tests in tiling.js leave
+ * the resized frame to mutter.
  */
 export class ResizeGrab {
+    constructor(metaWindow) {
+        this.window = metaWindow;
+    }
+
     end() {
 
     }

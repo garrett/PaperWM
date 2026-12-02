@@ -8,7 +8,7 @@ import { DispatcherMode } from './utils.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {
-    Utils, Tiling, Keybindings, Topbar,
+    Utils, Tiling, Grab, Keybindings, Topbar,
     Scratch, Minimap, Settings
 } from './imports.js';
 
@@ -235,7 +235,9 @@ class ActionDispatcher {
                 this.navigator.minimaps.forEach(m => typeof m === 'number'
                     ? Utils.timeout_remove(m) : m.hide());
             }
-            if (Tiling.inGrab && !Tiling.inGrab.dnd && Tiling.inGrab.window) {
+            // Only a MoveGrab can start a drag: a ResizeGrab has no beginDnD.
+            if (Tiling.inGrab instanceof Grab.MoveGrab && !Tiling.inGrab.dnd &&
+                Tiling.inGrab.window) {
                 Tiling.inGrab.beginDnD();
             }
         } else if (action) {
@@ -401,8 +403,8 @@ class NavigatorClass {
             }
         });
 
-        if (Tiling.inGrab && !Tiling.inGrab.dnd) {
-            Tiling.inGrab?.beginDnD();
+        if (Tiling.inGrab instanceof Grab.MoveGrab && !Tiling.inGrab.dnd) {
+            Tiling.inGrab.beginDnD();
         }
 
         if (Main.panel.statusArea.appMenu)
@@ -446,7 +448,7 @@ class NavigatorClass {
             if (force) {
                 Tiling.spaces.switchWorkspace(null, workspaceId, workspaceId, force);
             }
-        } else if (Tiling.inGrab && Tiling.inGrab.window) {
+        } else if (Tiling.inGrab instanceof Grab.MoveGrab && Tiling.inGrab.window) {
             this.space.activateWithFocus(Tiling.inGrab.window, false, true);
         } else {
             this.space.activate(false, true);

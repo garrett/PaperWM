@@ -716,6 +716,13 @@ export class Space extends Array {
         // column into the monitor instead stops the scroll and re-shrinks a width the user set:
         // four 640 px windows on a 1280 px secondary monitor laid out as 310, 303, 293, 274 px.
 
+        // A row may be wider than its monitor, and PaperWM scrolls it. Do not
+        // shrink the columns to fit: that undoes a width the user set.
+        const resizing = inGrab instanceof Grab.ResizeGrab ? inGrab.window : null;
+        const grabCol = resizing ? this.indexOf(resizing) : -1;
+        if (grabCol >= 0)
+            time = 0;
+
         for (let i = 0; i < this.length; i++) {
             let column = this[i];
             // Actorless windows are trouble. Layout could conceivable run while a window is dying or being born.
@@ -781,6 +788,17 @@ export class Space extends Array {
         let width = Math.max(1, x - gap);
         this.cloneContainer.width = width;
 
+        // Re-centering moves the row origin by half the width change, so the
+        // grabbed border follows only half the pointer. Place the grabbed window's
+        // clone on the frame mutter gave it (mutter 51.0 src/core/display.c
+        // meta_resize_gravity_from_grab_op).
+        if (grabCol >= 0) {
+            auto = false;
+            this.targetX = resizing.get_frame_rect().x - this.monitor.x -
+                resizing.clone.targetX;
+            this.cloneContainer.x = this.targetX;
+        }
+
         // A stale targetX can push a column past the monitor edge: clamp a row
         // that fits to its own work area.
         if (width <= workArea.width) {
@@ -813,8 +831,8 @@ export class Space extends Array {
             this.moveDone();
         }
 
-        // if only one column on space, then center it
-        if (centerIfOne && this.length === 1) {
+        // if only one column on space, then center it (never during a border drag)
+        if (grabCol < 0 && centerIfOne && this.length === 1) {
             const mw = this.getWindows()[0];
             centerWindow(mw);
         }
@@ -2848,7 +2866,9 @@ export const Spaces = class Spaces extends Map {
         let toSpace = this.spaceOf(to);
         let fromSpace = this.spaceOf(from);
 
-        if (inGrab && inGrab.window) {
+        // Only a MoveGrab carries a window across workspaces. A live resize grab
+        // has a window but must keep its frame where mutter put it.
+        if (inGrab instanceof Grab.MoveGrab) {
             inGrab.window.change_workspace(toSpace.workspace);
         }
 
@@ -3835,7 +3855,7 @@ export function resizeHandler(metaWindow) {
         Navigator.getNavigator().minimaps.forEach(m => typeof m !== 'number' && m.reset());
     }
 
-    if (inGrab && inGrab.window === metaWindow)
+    if (inGrab && inGrab.window === metaWindow && !(inGrab instanceof Grab.ResizeGrab))
         return;
 
     // Reached asynchronously (Meta.LaterType.RESIZE); the window may have
@@ -3926,9 +3946,8 @@ export function resizeHandler(metaWindow) {
         space.queueLayout(true, { callback, centerIfOne: false });
     }
 
-    if (space.length === 1) {
+    if (space.length === 1 && !(inGrab instanceof Grab.ResizeGrab && inGrab.window === metaWindow))
         centerWindow(metaWindow);
-    }
 }
 
 /**
@@ -4650,11 +4669,15 @@ export function move_to(space, metaWindow, options = {}) {
 }
 
 export function grabBegin(metaWindow, type) {
+    // The rule is mutter's own (mutter 51.0 src/meta/meta-enums.h): an empty
+    // direction field (mask 0xF000) means a move, otherwise a resize. The
+    // Super+middle op has no typelib name, so test the bits.
+    if ((type & 0xF000) !== 0 || type === Meta.GrabOp.KEYBOARD_RESIZING_UNKNOWN) {
+        inGrab = new Grab.ResizeGrab(metaWindow);
+        return;
+    }
+
     switch (type) {
-    case Meta.GrabOp.COMPOSITOR:
-    case Meta.GrabOp.FRAME_BUTTON:
-        // Don't handle pushModal grabs and SCD button (close/minimize/etc.) grabs
-        break;
     case Meta.GrabOp.KEYBOARD_MOVING:
         inGrab = new Grab.MoveGrab(metaWindow, type);
         if (!isTiled(metaWindow)) {
@@ -4684,25 +4707,6 @@ export function grabBegin(metaWindow, type) {
             inGrab.begin();
         }
 
-        break;
-    case Meta.GrabOp.RESIZING_NW:
-    case Meta.GrabOp.RESIZING_N:
-    case Meta.GrabOp.RESIZING_NE:
-    case Meta.GrabOp.RESIZING_E:
-    case Meta.GrabOp.RESIZING_SW:
-    case Meta.GrabOp.RESIZING_S:
-    case Meta.GrabOp.RESIZING_SE:
-    case Meta.GrabOp.RESIZING_W:
-    case Meta.GrabOp.KEYBOARD_RESIZING_UNKNOWN:
-    case Meta.GrabOp.KEYBOARD_RESIZING_NW:
-    case Meta.GrabOp.KEYBOARD_RESIZING_N:
-    case Meta.GrabOp.KEYBOARD_RESIZING_NE:
-    case Meta.GrabOp.KEYBOARD_RESIZING_E:
-    case Meta.GrabOp.KEYBOARD_RESIZING_SW:
-    case Meta.GrabOp.KEYBOARD_RESIZING_S:
-    case Meta.GrabOp.KEYBOARD_RESIZING_SE:
-    case Meta.GrabOp.KEYBOARD_RESIZING_W:
-        inGrab = new Grab.ResizeGrab();
         break;
     }
 }
