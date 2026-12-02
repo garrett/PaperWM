@@ -1407,12 +1407,15 @@ export class Space extends Array {
     }
 
     moveDone(focusedWindowCallback = _focusedWindow => { }) {
+        // A resize grab owns one frame: mutter moves the grabbed window's frame, and the frames of
+        // the columns the drag slides still have to follow their clones.
+        const resizeGrab = inGrab instanceof Grab.ResizeGrab ? inGrab.window : null;
         if (this.cloneContainer.x !== this.targetX ||
             this.actor.y !== 0 ||
             Navigator.navigating || inPreview ||
             Main.overview.visible ||
             // Block when we're carrying a window in dnd
-            (inGrab && inGrab.window)
+            (inGrab && inGrab.window && !resizeGrab)
         ) {
             return;
         }
@@ -1422,6 +1425,11 @@ export class Space extends Array {
         this.getWindows().forEach(w => {
             let actor = w.get_compositor_private();
             if (!actor)
+                return;
+
+            // mutter owns that frame during the drag, and the clamp below would
+            // pull a grabbed column back.
+            if (w === resizeGrab)
                 return;
 
             // Guard against races with window teardown: an unmanaging window
