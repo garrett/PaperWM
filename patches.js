@@ -503,13 +503,11 @@ export function setupOverrides() {
     }
 
     function pinBoxToMonitorSpace(box) {
-        // ExtraWorkspaceView has no scroll adjustment to pin
         if (!box?._scrollAdjustment || !Tiling.spaces)
             return;
         const index = monitorWorkspaceIndex(box._monitorIndex);
         const onValue = () => box._updateIndicator();
         if (box === Main.overview?._overview?.controls?._thumbnailsBox)
-        // Only the primary strip outlives the overview, see clearSpacePins
             primaryBoxPin = box;
         if (pinSpaceAdjustment(box, index, onValue))
             box._updateIndicator();
